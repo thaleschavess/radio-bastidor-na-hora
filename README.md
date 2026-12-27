@@ -1,6 +1,7 @@
 # Rádio Bastidor Na Hora — web rádio esportiva
 
-Web rádio esportiva: notícias diárias com foto, texto e vídeo,
+Web rádio de esporte em geral — futebol brasileiro e mundial e outros
+esportes, não só Inter e futebol gaúcho: notícias diárias com foto, texto e vídeo,
 vídeos do canal do YouTube (@thaleschavess) e de canais parceiros
 (começa com o Canal do Alves, @canaldoalves) com thumbnail e player dentro
 do site, aba Ao vivo com a live do canal incorporada e página do programa
@@ -145,6 +146,6 @@ novo, zero dependências.
   pessoal, para alerta de uso.
 
 Para atualizar a interface depois de mexer em `public/app.js` ou
-`public/style.css`, subir a versão (`?v=6`, `?v=7`…) no `index.html`, no
+`public/style.css`, subir a versão (`?v=7`, `?v=8`…) no `index.html`, no
 `manifest.webmanifest` e no cache do `public/sw.js`, para o celular pegar
 a versão nova.
