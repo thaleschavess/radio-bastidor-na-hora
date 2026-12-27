@@ -38,6 +38,14 @@ o nome um dia: variável `RADIO_NOME` na hospedagem
   é pelo **Painel do dono** (link no rodapé), protegido por senha:
   título, resumo, foto, texto completo e link de vídeo opcional. Dá para
   editar e apagar pelo celular.
+- **Curtir, comentar e compartilhar**: cada notícia tem botão de coração
+  com contagem (sem cadastro; o aparelho guarda o que já curtiu, dá para
+  descurtir), comentários com nome + texto (sem cadastro, com limite de
+  tamanho e de frequência por IP contra spam; quem comentou pode apagar o
+  próprio comentário no mesmo aparelho) e botões de compartilhar no
+  WhatsApp, copiar o link para colar no Instagram e compartilhamento
+  nativo do aparelho quando disponível. Curtidas e comentários ficam no
+  banco (`rbh:db`), junto das notícias.
 - **Instagram automático**: os posts do Instagram (@thaleschaves_) sobem
   sozinhos para a aba Notícias. Um robô agendado lê os posts novos de
   tempos em tempos e envia cada um para `POST /api/ingest/instagram`,
@@ -147,6 +155,6 @@ novo, zero dependências.
   pessoal, para alerta de uso.
 
 Para atualizar a interface depois de mexer em `public/app.js` ou
-`public/style.css`, subir a versão (`?v=7`, `?v=8`…) no `index.html`, no
+`public/style.css`, subir a versão (`?v=8`, `?v=9`…) no `index.html`, no
 `manifest.webmanifest` e no cache do `public/sw.js`, para o celular pegar
 a versão nova.

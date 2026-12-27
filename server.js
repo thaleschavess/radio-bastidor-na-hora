@@ -50,6 +50,8 @@ if ((UPSTASH_URL && !UPSTASH_TOKEN) || (!UPSTASH_URL && UPSTASH_TOKEN)) {
 }
 const emptyDb = () => ({
   noticias: [],
+  curtidas: {}, // noticiaId -> total de curtidas
+  comentarios: [], // { id, noticiaId, nome, texto, criadoEm, tokenHash }
   config: { liveDestaqueId: null, liveTitulo: '' },
   adminSessions: [],
   livesManuais: [],
@@ -63,6 +65,29 @@ function normalizeDb(raw) {
   if (raw.noticias !== undefined) {
     if (!Array.isArray(raw.noticias)) throw new Error('banco remoto inválido: noticias não é lista');
     out.noticias = raw.noticias;
+  }
+  if (raw.curtidas !== undefined) {
+    if (!raw.curtidas || typeof raw.curtidas !== 'object' || Array.isArray(raw.curtidas)) throw new Error('banco remoto inválido: curtidas não é objeto');
+    for (const [k, v] of Object.entries(raw.curtidas)) {
+      const total = Math.floor(Number(v));
+      if (/^[\w-]{1,80}$/.test(k) && Number.isFinite(total) && total > 0) out.curtidas[k] = Math.min(total, 1000000000);
+    }
+  }
+  if (raw.comentarios !== undefined) {
+    if (!Array.isArray(raw.comentarios)) throw new Error('banco remoto inválido: comentarios não é lista');
+    const vistosComentario = new Set();
+    out.comentarios = raw.comentarios.filter(c => {
+      if (!c || !/^[\w-]{1,80}$/.test(String(c.id || '')) || !/^[\w-]{1,80}$/.test(String(c.noticiaId || '')) || vistosComentario.has(c.id)) return false;
+      vistosComentario.add(c.id);
+      return true;
+    }).map(c => ({
+      id: c.id,
+      noticiaId: c.noticiaId,
+      nome: String(c.nome || 'Torcedor').slice(0, 40),
+      texto: String(c.texto || '').slice(0, 500),
+      criadoEm: c.criadoEm || null,
+      tokenHash: /^[a-f0-9]{64}$/.test(String(c.tokenHash || '')) ? c.tokenHash : '',
+    })).filter(c => c.texto).slice(-5000);
   }
   if (raw.adminSessions !== undefined) {
     if (!Array.isArray(raw.adminSessions)) throw new Error('banco remoto inválido: adminSessions não é lista');
@@ -193,9 +218,14 @@ function mergeDb(remote, local) {
   const hashes = new Set(remote.adminSessions.map(s => s.tokenHash));
   const canaisIds = new Set(remote.canaisParceiros.map(c => c.channelId));
   const livesIds = new Set(remote.livesManuais.map(l => l.id));
+  const curtidas = { ...remote.curtidas };
+  for (const [k, v] of Object.entries(local.curtidas)) curtidas[k] = Math.max(curtidas[k] || 0, v);
+  const comentariosIds = new Set(remote.comentarios.map(c => c.id));
   return {
     noticias: remote.noticias.concat(local.noticias.filter(n =>
       !ids.has(n.id) && !(n.postId && postIds.has(n.postId)))),
+    curtidas,
+    comentarios: remote.comentarios.concat(local.comentarios.filter(c => !comentariosIds.has(c.id))).slice(-5000),
     config: remote.config.liveDestaqueId ? remote.config : local.config,
     adminSessions: remote.adminSessions.concat(local.adminSessions.filter(s => !hashes.has(s.tokenHash))),
     canaisParceiros: remote.canaisParceiros.concat(
@@ -541,6 +571,21 @@ function rateLimited(req) {
   list.push(t); attempts.set(ip, list);
   return list.length > 30;
 }
+// IP real atrás do proxy da hospedagem (para limite de spam).
+function ipDe(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.socket.remoteAddress || '?';
+}
+const limites = new Map();
+function excedeuLimite(chave, maximo, janelaMs) {
+  const t = Date.now();
+  const lista = (limites.get(chave) || []).filter(x => t - x < janelaMs);
+  if (lista.length >= maximo) { limites.set(chave, lista); return true; }
+  lista.push(t);
+  limites.set(chave, lista);
+  if (limites.size > 5000) limites.clear();
+  return false;
+}
 // Extrai o ID de um link/ID do YouTube (watch, shorts, live, youtu.be, embed).
 function youtubeId(valor) {
   const v = clean(valor, 300);
@@ -565,14 +610,26 @@ function adminAutenticado(req) {
   const sessao = db.adminSessions.find(s => s.tokenHash === hash);
   return !!sessao && sessao.expiresAt > Date.now();
 }
+function comentarioPublico(c) {
+  return { id: c.id, nome: c.nome, texto: c.texto, criadoEm: c.criadoEm };
+}
+function comentariosDaNoticia(noticiaId) {
+  return db.comentarios.filter(c => c.noticiaId === noticiaId)
+    .sort((a, b) => String(a.criadoEm || '').localeCompare(String(b.criadoEm || '')));
+}
 function noticiaPublica(n, completa) {
   const base = {
     id: n.id, titulo: n.titulo, resumo: n.resumo, foto: n.foto, videoId: n.videoId,
     publicadoEm: n.publicadoEm, atualizadoEm: n.atualizadoEm,
     origem: n.origem === 'instagram' ? 'instagram' : 'manual',
+    curtidas: db.curtidas[n.id] || 0,
+    totalComentarios: db.comentarios.reduce((t, c) => t + (c.noticiaId === n.id ? 1 : 0), 0),
   };
   if (base.origem === 'instagram' && n.linkOrigem) base.linkOrigem = n.linkOrigem;
-  if (completa) base.texto = n.texto;
+  if (completa) {
+    base.texto = n.texto;
+    base.comentarios = comentariosDaNoticia(n.id).map(comentarioPublico);
+  }
   return base;
 }
 function validarNoticia(b, existente) {
@@ -742,6 +799,67 @@ const server = http.createServer(async (req, res) => {
       return send(req, res, 200, { noticia: noticiaPublica(n, true) });
     }
 
+    // Curtir / descurtir (sem cadastro; o aparelho guarda o que já curtiu).
+    const mCurtir = p.match(/^\/api\/noticias\/([\w-]+)\/curtir$/);
+    if (mCurtir && req.method === 'POST') {
+      const n = db.noticias.find(x => x.id === mCurtir[1]);
+      if (!n) return send(req, res, 404, { erro: 'Notícia não encontrada.' });
+      if (excedeuLimite('curtir:' + ipDe(req), 60, 10 * 60 * 1000)) {
+        return send(req, res, 429, { erro: 'Muitas curtidas seguidas. Espera um pouco.' });
+      }
+      const b = await readBody(req);
+      const atual = db.curtidas[n.id] || 0;
+      db.curtidas[n.id] = b.acao === 'descurtir' ? Math.max(0, atual - 1) : atual + 1;
+      if (!db.curtidas[n.id]) delete db.curtidas[n.id];
+      save();
+      return send(req, res, 200, { curtidas: db.curtidas[n.id] || 0 });
+    }
+    // Comentar (sem cadastro: nome + comentário). Limites contra spam:
+    // tamanho, frequência por IP, poucos links e campo-armadilha invisível.
+    const mComentarios = p.match(/^\/api\/noticias\/([\w-]+)\/comentarios$/);
+    if (mComentarios && req.method === 'POST') {
+      const n = db.noticias.find(x => x.id === mComentarios[1]);
+      if (!n) return send(req, res, 404, { erro: 'Notícia não encontrada.' });
+      const b = await readBody(req);
+      if (b.site) return send(req, res, 400, { erro: 'Comentário não enviado.' }); // robô preencheu a armadilha
+      const nome = clean(b.nome, 40).replace(/\s+/g, ' ');
+      const texto = clean(b.texto, 500);
+      if (nome.length < 2) return send(req, res, 400, { erro: 'Escreve teu nome pra comentar.' });
+      if (!texto) return send(req, res, 400, { erro: 'Escreve o comentário.' });
+      if ((texto.match(/https?:\/\//gi) || []).length > 1) {
+        return send(req, res, 400, { erro: 'Comentário com link demais não entra.' });
+      }
+      if (excedeuLimite('comentario:' + ipDe(req), 5, 10 * 60 * 1000)) {
+        return send(req, res, 429, { erro: 'Muitos comentários seguidos. Espera uns minutos e tenta de novo.' });
+      }
+      if (comentariosDaNoticia(n.id).length >= 500) {
+        return send(req, res, 400, { erro: 'Essa notícia já tem comentários demais.' });
+      }
+      const apagarToken = crypto.randomBytes(24).toString('hex');
+      const comentario = {
+        id: id(), noticiaId: n.id, nome, texto, criadoEm: now(),
+        tokenHash: crypto.createHash('sha256').update(apagarToken).digest('hex'),
+      };
+      db.comentarios.push(comentario);
+      if (db.comentarios.length > 5000) db.comentarios = db.comentarios.slice(-5000);
+      save();
+      return send(req, res, 201, { comentario: comentarioPublico(comentario), apagarToken });
+    }
+    // Apagar o próprio comentário (token guardado no aparelho de quem comentou).
+    const mApagarComentario = p.match(/^\/api\/noticias\/([\w-]+)\/comentarios\/([\w-]+)$/);
+    if (mApagarComentario && req.method === 'DELETE') {
+      const b = await readBody(req).catch(() => ({}));
+      const idx = db.comentarios.findIndex(c => c.id === mApagarComentario[2] && c.noticiaId === mApagarComentario[1]);
+      if (idx < 0) return send(req, res, 404, { erro: 'Comentário não encontrado.' });
+      const hash = crypto.createHash('sha256').update(String(b.apagarToken || '')).digest('hex');
+      if (!db.comentarios[idx].tokenHash || hash !== db.comentarios[idx].tokenHash) {
+        return send(req, res, 403, { erro: 'Só quem comentou neste aparelho pode apagar.' });
+      }
+      db.comentarios.splice(idx, 1);
+      save();
+      return send(req, res, 200, { ok: true });
+    }
+
     // Ingestão automática dos posts do Instagram (robô agendado).
     if (p === '/api/ingest/instagram' && req.method === 'POST') {
       if (!INGEST_TOKEN) return send(req, res, 503, { erro: 'Ingestão do Instagram desativada: defina a variável INGEST_TOKEN no servidor.' });
@@ -813,7 +931,10 @@ const server = http.createServer(async (req, res) => {
         const idx = db.noticias.findIndex(x => x.id === mAdmin[1]);
         if (idx < 0) return send(req, res, 404, { erro: 'Notícia não encontrada.' });
         if (req.method === 'DELETE') {
+          const apagadaId = db.noticias[idx].id;
           db.noticias.splice(idx, 1);
+          delete db.curtidas[apagadaId];
+          db.comentarios = db.comentarios.filter(c => c.noticiaId !== apagadaId);
           save();
           return send(req, res, 200, { ok: true });
         }
@@ -823,6 +944,14 @@ const server = http.createServer(async (req, res) => {
         db.noticias[idx] = { ...db.noticias[idx], ...v.dados, atualizadoEm: now() };
         save();
         return send(req, res, 200, { noticia: noticiaPublica(db.noticias[idx], true) });
+      }
+      const mAdminComentario = p.match(/^\/api\/admin\/comentarios\/([\w-]+)$/);
+      if (mAdminComentario && req.method === 'DELETE') {
+        const idx = db.comentarios.findIndex(c => c.id === mAdminComentario[1]);
+        if (idx < 0) return send(req, res, 404, { erro: 'Comentário não encontrado.' });
+        db.comentarios.splice(idx, 1);
+        save();
+        return send(req, res, 200, { ok: true });
       }
       if (p === '/api/admin/canais' && req.method === 'GET') {
         return send(req, res, 200, { principal: CANAL_PRINCIPAL, parceiros: db.canaisParceiros });
