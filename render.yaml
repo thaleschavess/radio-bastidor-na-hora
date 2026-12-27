@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: radio-bastidor-na-hora
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.js
+    envVars:
+      # Senha do painel do dono (publicar notícias). Definir no Render, nunca no código.
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Banco externo grátis (Upstash Redis, seção REST API do banco).
+      # Sem isso, no Render grátis as notícias somem a cada atualização/reinício.
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      # Nome da rádio escolhido pelo Thales: Rádio Bastidor Na Hora (RBH).
+      - key: RADIO_NOME
+        value: Rádio Bastidor Na Hora
