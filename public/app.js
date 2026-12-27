@@ -115,12 +115,34 @@ async function pegarNoticias() {
   return noticias;
 }
 const seloInstagram = n => n.origem === 'instagram' ? '<span class="tag-instagram">Instagram</span>' : '';
+// Curtidas guardadas no aparelho: a pessoa não curte duas vezes a mesma notícia.
+function curtidasDoAparelho() {
+  try { return JSON.parse(localStorage.getItem('rbh-curtidas') || '[]'); } catch { return []; }
+}
+function guardarCurtida(noticiaId, curtiu) {
+  try {
+    const lista = curtidasDoAparelho().filter(x => x !== noticiaId);
+    if (curtiu) lista.push(noticiaId);
+    localStorage.setItem('rbh-curtidas', JSON.stringify(lista));
+  } catch {}
+}
+function meusComentarios() {
+  try { return JSON.parse(localStorage.getItem('rbh-meus-comentarios') || '{}'); } catch { return {}; }
+}
+function guardarMeuComentario(comentarioId, apagarToken) {
+  try {
+    const mapa = meusComentarios();
+    if (apagarToken) mapa[comentarioId] = apagarToken; else delete mapa[comentarioId];
+    localStorage.setItem('rbh-meus-comentarios', JSON.stringify(mapa));
+  } catch {}
+}
 function noticiaCard(n) {
   return `<a class="noticia-card" href="#noticia/${esc(n.id)}">
     ${n.foto ? `<img src="${esc(n.foto)}" alt="">` : '<span class="sem-foto">📰</span>'}
     <span><h3>${esc(n.titulo)}</h3>
     ${n.resumo ? `<p>${esc(n.resumo)}</p>` : ''}
-    <span class="v-data">${seloInstagram(n)}${dataFmt(n.publicadoEm)}</span></span>
+    <span class="v-data">${seloInstagram(n)}${dataFmt(n.publicadoEm)}</span>
+    <span class="contadores"><span>❤ ${n.curtidas || 0}</span><span>💬 ${n.totalComentarios || 0}</span></span></span>
   </a>`;
 }
 function listaNoticias(noticias, limite) {
@@ -184,18 +206,159 @@ async function telaNoticia(id) {
       ${n.resumo && n.origem !== 'instagram' ? `<p class="resumo">${esc(n.resumo)}</p>` : ''}
       <div class="texto">${esc(n.texto)}</div>
       ${n.origem === 'instagram' && n.linkOrigem ? `<p style="margin-top:18px"><a class="btn btn-claro" href="${esc(n.linkOrigem)}" target="_blank" rel="noopener">Ver no Instagram</a></p>` : ''}
+      <div class="acoes-noticia">
+        <button class="acao-btn" id="btn-curtir" aria-pressed="false"><span class="coracao">🤍</span> <span id="curtidas-total">${n.curtidas || 0}</span></button>
+        <a class="acao-btn" href="#noticia/${esc(n.id)}" id="btn-ir-comentarios">💬 <span id="comentarios-total">${(n.comentarios || []).length}</span></a>
+        <button class="acao-btn" id="btn-whatsapp">WhatsApp</button>
+        <button class="acao-btn" id="btn-instagram">Instagram</button>
+        ${navigator.share ? '<button class="acao-btn" id="btn-compartilhar">Compartilhar</button>' : ''}
+      </div>
+      <p class="aviso-compartilhar" id="aviso-compartilhar" hidden></p>
       ${n.videoId ? `<h2>Vídeo</h2><div class="player"><div class="quadro">
         <iframe src="https://www.youtube.com/embed/${esc(n.videoId)}" title="Vídeo da notícia"
           allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
         </div></div>
         <p style="margin-top:14px"><a class="btn btn-claro" href="https://www.youtube.com/watch?v=${esc(n.videoId)}" target="_blank" rel="noopener">Assistir no YouTube</a></p>` : ''}
+      <section class="comentarios" id="comentarios">
+        <h2>Comentários</h2>
+        <div id="lista-comentarios"></div>
+        <form id="form-comentario">
+          <div class="campo">
+            <label for="comentario-nome">Teu nome</label>
+            <input id="comentario-nome" maxlength="40" required placeholder="Como tu quer aparecer" autocomplete="name">
+          </div>
+          <div class="campo">
+            <label for="comentario-texto">Comentário</label>
+            <textarea id="comentario-texto" maxlength="500" required placeholder="O que tu achou da notícia?" style="min-height:90px"></textarea>
+          </div>
+          <input id="comentario-site" type="text" tabindex="-1" autocomplete="off" aria-hidden="true"
+            style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+          <div id="comentario-msg"></div>
+          <button class="btn" id="btn-comentar">Comentar</button>
+        </form>
+      </section>
     </article>`;
+    ligarInteracoesNoticia(n);
   } catch (e) {
     if (e.status === 404) {
       app.innerHTML = `<div class="vazio"><strong>Notícia não encontrada</strong>
         Ela pode ter sido apagada. <p><a class="btn btn-claro" href="#noticias">Ver as notícias</a></p></div>`;
     } else erroBox(e, () => telaNoticia(id));
   }
+}
+
+function ligarInteracoesNoticia(n) {
+  const linkNoticia = location.origin + location.pathname + '#noticia/' + n.id;
+  const aviso = document.getElementById('aviso-compartilhar');
+  const mostrarAviso = texto => { aviso.textContent = texto; aviso.hidden = false; };
+  // Curtir / descurtir
+  const btnCurtir = document.getElementById('btn-curtir');
+  let curtiu = curtidasDoAparelho().includes(n.id);
+  const desenharCurtida = total => {
+    btnCurtir.classList.toggle('curtido', curtiu);
+    btnCurtir.setAttribute('aria-pressed', curtiu ? 'true' : 'false');
+    btnCurtir.querySelector('.coracao').textContent = curtiu ? '❤️' : '🤍';
+    document.getElementById('curtidas-total').textContent = total;
+  };
+  desenharCurtida(n.curtidas || 0);
+  btnCurtir.onclick = async () => {
+    btnCurtir.disabled = true;
+    try {
+      const { curtidas } = await post('/api/noticias/' + encodeURIComponent(n.id) + '/curtir',
+        { acao: curtiu ? 'descurtir' : 'curtir' });
+      curtiu = !curtiu;
+      guardarCurtida(n.id, curtiu);
+      desenharCurtida(curtidas);
+    } catch (e) { mostrarAviso(e.message); }
+    btnCurtir.disabled = false;
+  };
+  // Compartilhar
+  document.getElementById('btn-whatsapp').onclick = () => {
+    const texto = n.titulo + '\n' + linkNoticia;
+    window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank', 'noopener');
+  };
+  document.getElementById('btn-instagram').onclick = async () => {
+    let copiou = false;
+    try { await navigator.clipboard.writeText(linkNoticia); copiou = true; } catch {}
+    if (!copiou) {
+      const campo = document.createElement('textarea');
+      campo.value = linkNoticia;
+      document.body.appendChild(campo);
+      campo.select();
+      try { copiou = document.execCommand('copy'); } catch {}
+      campo.remove();
+    }
+    mostrarAviso(copiou
+      ? 'Link copiado! Cola no teu story ou direct do Instagram.'
+      : 'Copia o link da notícia: ' + linkNoticia);
+  };
+  const btnCompartilhar = document.getElementById('btn-compartilhar');
+  if (btnCompartilhar) btnCompartilhar.onclick = async () => {
+    try { await navigator.share({ title: n.titulo, text: n.titulo, url: linkNoticia }); } catch {}
+  };
+  document.getElementById('btn-ir-comentarios').onclick = ev => {
+    ev.preventDefault();
+    document.getElementById('comentarios').scrollIntoView({ behavior: 'smooth' });
+  };
+  // Comentários
+  const lista = document.getElementById('lista-comentarios');
+  let comentarios = n.comentarios || [];
+  const desenharComentarios = () => {
+    document.getElementById('comentarios-total').textContent = comentarios.length;
+    if (!comentarios.length) {
+      lista.innerHTML = '<p class="sub">Nenhum comentário ainda. Seja o primeiro a opinar.</p>';
+      return;
+    }
+    const meus = meusComentarios();
+    lista.innerHTML = comentarios.map(c => `
+      <div class="comentario">
+        <p class="comentario-cabeca"><strong>${esc(c.nome)}</strong>
+          <span class="v-data">${dataFmt(c.criadoEm)}</span>
+          ${meus[c.id] ? `<button class="apagar-comentario" data-apagar-comentario="${esc(c.id)}">Apagar</button>` : ''}
+        </p>
+        <p class="comentario-texto">${esc(c.texto)}</p>
+      </div>`).join('');
+    lista.querySelectorAll('[data-apagar-comentario]').forEach(btn => {
+      btn.onclick = async () => {
+        if (!confirm('Apagar teu comentário?')) return;
+        btn.disabled = true;
+        try {
+          await api('/api/noticias/' + encodeURIComponent(n.id) + '/comentarios/' +
+            encodeURIComponent(btn.dataset.apagarComentario),
+            { method: 'DELETE', body: JSON.stringify({ apagarToken: meusComentarios()[btn.dataset.apagarComentario] }) });
+          guardarMeuComentario(btn.dataset.apagarComentario, '');
+          comentarios = comentarios.filter(c => c.id !== btn.dataset.apagarComentario);
+          desenharComentarios();
+        } catch (e) { alert(e.message); btn.disabled = false; }
+      };
+    });
+  };
+  desenharComentarios();
+  const campoNome = document.getElementById('comentario-nome');
+  try { campoNome.value = localStorage.getItem('rbh-nome-comentario') || ''; } catch {}
+  document.getElementById('form-comentario').onsubmit = async ev => {
+    ev.preventDefault();
+    const btn = document.getElementById('btn-comentar');
+    const msg = document.getElementById('comentario-msg');
+    btn.disabled = true; btn.textContent = 'Enviando…';
+    try {
+      const { comentario, apagarToken } = await post(
+        '/api/noticias/' + encodeURIComponent(n.id) + '/comentarios', {
+          nome: campoNome.value.trim(),
+          texto: document.getElementById('comentario-texto').value.trim(),
+          site: document.getElementById('comentario-site').value,
+        });
+      guardarMeuComentario(comentario.id, apagarToken);
+      try { localStorage.setItem('rbh-nome-comentario', campoNome.value.trim()); } catch {}
+      comentarios.push(comentario);
+      desenharComentarios();
+      document.getElementById('comentario-texto').value = '';
+      msg.innerHTML = '';
+    } catch (e) {
+      msg.innerHTML = `<div class="msg msg-erro">${esc(e.message)}</div>`;
+    }
+    btn.disabled = false; btn.textContent = 'Comentar';
+  };
 }
 
 async function telaVideos() {

@@ -185,3 +185,23 @@ input:focus,textarea:focus{outline:2px solid var(--vermelho);outline-offset:1px}
   font-size:11px;font-weight:800;letter-spacing:.08em;padding:3px 8px;border-radius:999px}
 .video-card .tag-duracao{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.78);color:#fff;
   font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px}
+
+/* Curtir, comentar e compartilhar nas notícias */
+.contadores{display:flex;gap:14px;color:var(--muted);font-size:13px;font-weight:700;margin-top:8px}
+.acoes-noticia{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 4px}
+.acao-btn{display:inline-flex;align-items:center;gap:6px;background:var(--surface);
+  border:1px solid var(--linha);color:var(--texto);font:inherit;font-weight:800;font-size:14px;
+  padding:9px 15px;border-radius:999px;cursor:pointer;text-decoration:none}
+.acao-btn:active{background:var(--surface2)}
+.acao-btn[disabled]{opacity:.55;cursor:wait}
+.acao-btn.curtido{border-color:var(--vermelho);color:#ff5a63}
+.aviso-compartilhar{background:#12351c;border:1px solid #1f6b38;border-radius:12px;
+  padding:11px 14px;font-weight:600;margin:12px 0 0;word-break:break-word}
+.comentarios{margin-top:10px}
+.comentario{background:var(--surface);border:1px solid var(--linha);
+  border-radius:var(--raio);padding:13px 15px;margin-bottom:11px}
+.comentario-cabeca{margin:0 0 5px;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.comentario-cabeca .v-data{color:var(--muted);font-size:12px}
+.comentario-texto{margin:0;white-space:pre-wrap;word-break:break-word}
+.apagar-comentario{margin-left:auto;background:none;border:0;color:#ff5a63;
+  font:inherit;font-size:13px;font-weight:700;cursor:pointer;padding:2px 4px}
