@@ -17,6 +17,14 @@ const zlib = require('zlib');
 const RADIO_NOME = process.env.RADIO_NOME || 'Rádio Bastidor Na Hora';
 const YOUTUBE_CHANNEL_ID = 'UChDWlBIHcpGrfrQOIevzC6g';
 const YOUTUBE_HANDLE = '@thaleschavess';
+// Canal principal da rádio (a live da aba Ao vivo é a dele; não sai pelo painel).
+const CANAL_PRINCIPAL = { channelId: YOUTUBE_CHANNEL_ID, nome: YOUTUBE_HANDLE, handle: YOUTUBE_HANDLE, principal: true };
+// Parceiro que já entra incluído. A lista completa fica no banco e pode ser
+// alterada pelo Painel do dono (seção "Canais parceiros"), sem mexer no código.
+const CANAIS_PARCEIROS_PADRAO = [
+  { channelId: 'UCI2v0NTKMQDKkPi0oyTyToA', nome: 'Canal do Alves', handle: '@canaldoalves' },
+];
+const MAX_CANAIS_PARCEIROS = 20;
 const INSTAGRAM_HANDLE = '@thaleschaves_';
 
 const PORT = process.env.PORT || 3000;
@@ -24,6 +32,9 @@ const ROOT = __dirname;
 const PUBLIC = path.join(ROOT, 'public');
 const DATA_FILE = process.env.DATA_FILE || path.join(ROOT, 'data', 'db.json');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
+// Token do robô que sobe os posts do Instagram (@thaleschaves_) para a
+// aba Notícias. Sem INGEST_TOKEN, a rota de ingestão fica desativada.
+const INGEST_TOKEN = process.env.INGEST_TOKEN || '';
 const SESSION_DAYS = 30;
 const FOTO_MAX_BYTES = 600 * 1024;
 
@@ -37,7 +48,14 @@ const USE_UPSTASH = !!(UPSTASH_URL && UPSTASH_TOKEN);
 if ((UPSTASH_URL && !UPSTASH_TOKEN) || (!UPSTASH_URL && UPSTASH_TOKEN)) {
   console.error('Upstash mal configurado: defina UPSTASH_REDIS_REST_URL e UPSTASH_REDIS_REST_TOKEN juntos. Usando banco local por enquanto.');
 }
-const emptyDb = () => ({ noticias: [], config: { liveDestaqueId: null, liveTitulo: '' }, adminSessions: [] });
+const emptyDb = () => ({
+  noticias: [],
+  config: { liveDestaqueId: null, liveTitulo: '' },
+  adminSessions: [],
+  livesManuais: [],
+  livesOcultas: [],
+  canaisParceiros: CANAIS_PARCEIROS_PADRAO.map(c => ({ ...c })),
+});
 let db = emptyDb();
 function normalizeDb(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('banco remoto em formato inválido');
@@ -49,6 +67,42 @@ function normalizeDb(raw) {
   if (raw.adminSessions !== undefined) {
     if (!Array.isArray(raw.adminSessions)) throw new Error('banco remoto inválido: adminSessions não é lista');
     out.adminSessions = raw.adminSessions;
+  }
+  if (raw.livesManuais !== undefined) {
+    if (!Array.isArray(raw.livesManuais)) throw new Error('banco remoto inválido: livesManuais não é lista');
+    const vistosLive = new Set();
+    out.livesManuais = raw.livesManuais.filter(l => {
+      if (!l || !/^[A-Za-z0-9_-]{11}$/.test(String(l.id || '')) || vistosLive.has(l.id)) return false;
+      vistosLive.add(l.id);
+      return true;
+    }).map(l => ({
+      id: l.id,
+      titulo: String(l.titulo || 'Live anterior').slice(0, 200),
+      adicionadoEm: l.adicionadoEm || null,
+    })).slice(0, 100);
+  }
+  if (raw.livesOcultas !== undefined) {
+    if (!Array.isArray(raw.livesOcultas)) throw new Error('banco remoto inválido: livesOcultas não é lista');
+    out.livesOcultas = [...new Set(raw.livesOcultas.filter(idLive => /^[A-Za-z0-9_-]{11}$/.test(String(idLive || ''))))].slice(0, 200);
+  }
+  if (raw.canaisParceiros === undefined) {
+    // Banco antigo (antes dos canais parceiros): entra o padrão (Canal do Alves).
+    // Depois que a lista existe no banco, ela manda — inclusive vazia, se o
+    // dono remover todo mundo pelo painel.
+    out.canaisParceiros = CANAIS_PARCEIROS_PADRAO.map(c => ({ ...c }));
+  } else {
+    if (!Array.isArray(raw.canaisParceiros)) throw new Error('banco remoto inválido: canaisParceiros não é lista');
+    const vistos = new Set([YOUTUBE_CHANNEL_ID]);
+    out.canaisParceiros = raw.canaisParceiros.filter(c => {
+      if (!c || !/^UC[A-Za-z0-9_-]{22}$/.test(String(c.channelId || '')) || vistos.has(c.channelId)) return false;
+      vistos.add(c.channelId);
+      return true;
+    }).map(c => ({
+      channelId: c.channelId,
+      nome: String(c.nome || c.handle || 'Canal parceiro').slice(0, 80),
+      handle: String(c.handle || '').slice(0, 60),
+      adicionadoEm: c.adicionadoEm || null,
+    })).slice(0, MAX_CANAIS_PARCEIROS);
   }
   if (raw.config && typeof raw.config === 'object') {
     out.config.liveDestaqueId = raw.config.liveDestaqueId || null;
@@ -135,11 +189,19 @@ function flushRemoteSave() {
 }
 function mergeDb(remote, local) {
   const ids = new Set(remote.noticias.map(n => n.id));
+  const postIds = new Set(remote.noticias.map(n => n.postId).filter(Boolean));
   const hashes = new Set(remote.adminSessions.map(s => s.tokenHash));
+  const canaisIds = new Set(remote.canaisParceiros.map(c => c.channelId));
+  const livesIds = new Set(remote.livesManuais.map(l => l.id));
   return {
-    noticias: remote.noticias.concat(local.noticias.filter(n => !ids.has(n.id))),
+    noticias: remote.noticias.concat(local.noticias.filter(n =>
+      !ids.has(n.id) && !(n.postId && postIds.has(n.postId)))),
     config: remote.config.liveDestaqueId ? remote.config : local.config,
     adminSessions: remote.adminSessions.concat(local.adminSessions.filter(s => !hashes.has(s.tokenHash))),
+    canaisParceiros: remote.canaisParceiros.concat(
+      local.canaisParceiros.filter(c => !canaisIds.has(c.channelId))).slice(0, MAX_CANAIS_PARCEIROS),
+    livesManuais: remote.livesManuais.concat(local.livesManuais.filter(l => !livesIds.has(l.id))).slice(0, 100),
+    livesOcultas: [...new Set([...remote.livesOcultas, ...local.livesOcultas])].slice(0, 200),
   };
 }
 async function initDb() {
@@ -194,15 +256,21 @@ const id = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
 
 // ---------- Vídeos do YouTube (feed RSS público, sem chave de API) ----------
-let videosCache = { em: 0, videos: [] };
+// A aba Vídeos reúne o canal principal + os canais parceiros do banco.
+// Cache e fallback são por canal: se um feed falhar, os outros continuam.
+const videosCachePorCanal = new Map(); // channelId -> { em, videos }
 const VIDEOS_TTL_MS = 10 * 60 * 1000;
 const xmlDecode = s => String(s || '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
   .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
-async function buscarVideos() {
-  if (Date.now() - videosCache.em < VIDEOS_TTL_MS && videosCache.videos.length) return videosCache.videos;
+function canaisVideos() {
+  return [CANAL_PRINCIPAL, ...db.canaisParceiros.map(c => ({ ...c, principal: false }))];
+}
+async function buscarVideosCanal(canal) {
+  const cache = videosCachePorCanal.get(canal.channelId);
+  if (cache && Date.now() - cache.em < VIDEOS_TTL_MS && cache.videos.length) return cache.videos;
   try {
-    const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${YOUTUBE_CHANNEL_ID}`, {
+    const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${canal.channelId}`, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RadioBastidorNaHora/1.0)' },
       signal: AbortSignal.timeout(10000),
     });
@@ -222,14 +290,225 @@ async function buscarVideos() {
         link,
         short: link.includes('/shorts/'),
         thumb: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        canalId: canal.channelId,
+        canalNome: canal.nome,
+        canalHandle: canal.handle || '',
       });
     }
-    if (videos.length) videosCache = { em: Date.now(), videos };
-    return videosCache.videos;
+    if (videos.length) videosCachePorCanal.set(canal.channelId, { em: Date.now(), videos });
+    const atual = videosCachePorCanal.get(canal.channelId);
+    return atual ? atual.videos : [];
   } catch (e) {
-    console.error('Falha ao buscar vídeos do YouTube:', e.message);
-    return videosCache.videos; // fallback: última lista boa (pode ser vazia)
+    console.error(`Falha ao buscar vídeos do canal ${canal.nome}:`, e.message);
+    return cache ? cache.videos : []; // fallback: última lista boa deste canal
   }
+}
+async function buscarVideos() {
+  const porCanal = await Promise.all(canaisVideos().map(buscarVideosCanal));
+  const vistos = new Set();
+  return porCanal.flat()
+    .filter(v => !vistos.has(v.id) && vistos.add(v.id))
+    .sort((a, b) => String(b.publicado || '').localeCompare(String(a.publicado || '')));
+}
+function totalVideosCache() {
+  return canaisVideos().reduce((total, c) => {
+    const cache = videosCachePorCanal.get(c.channelId);
+    return total + (cache ? cache.videos.length : 0);
+  }, 0);
+}
+
+
+// ---------- Lives antigas (aba Ao vivo) ----------
+// As transmissões passadas do canal principal vêm da página pública de
+// streams do canal (youtube.com/@handle/streams), parseando o
+// ytInitialData no servidor, sem chave de API. Cache com fallback: se a
+// página falhar, vale a última lista boa. O painel pode marcar uma live
+// manualmente pelo link (livesManuais) e esconder uma automática
+// (livesOcultas); os dois ajustes ficam no banco.
+const LIVES_TTL_MS = 30 * 60 * 1000;
+let livesCache = null; // { em, lives }
+function textosProfundos(o, out = []) {
+  if (Array.isArray(o)) { for (const v of o) textosProfundos(v, out); }
+  else if (o && typeof o === 'object') {
+    if (typeof o.content === 'string') out.push(o.content);
+    if (typeof o.simpleText === 'string') out.push(o.simpleText);
+    if (typeof o.text === 'string') out.push(o.text);
+    for (const v of Object.values(o)) textosProfundos(v, out);
+  }
+  return out;
+}
+function extrairLivesDoYtInitialData(data) {
+  const lives = [];
+  const vistos = new Set();
+  const adicionar = (videoId, titulo, publicadoTexto, duracao) => {
+    if (!/^[A-Za-z0-9_-]{11}$/.test(String(videoId || '')) || vistos.has(videoId)) return;
+    if (/^(ao vivo|live)$/i.test(String(duracao || '').trim())) return; // transmissão acontecendo agora
+    vistos.add(videoId);
+    lives.push({
+      id: videoId,
+      titulo: String(titulo || 'Live anterior').slice(0, 200),
+      publicado: null,
+      publicadoTexto: publicadoTexto || '',
+      duracao: duracao || '',
+      link: `https://www.youtube.com/watch?v=${videoId}`,
+      short: false,
+      liveAntiga: true,
+      thumb: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      canalId: YOUTUBE_CHANNEL_ID,
+      canalNome: YOUTUBE_HANDLE,
+      canalHandle: YOUTUBE_HANDLE,
+      origem: 'automatica',
+    });
+  };
+  const duracaoDe = textos => textos.find(t => /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(t).trim())) || '';
+  const quandoDe = textos => textos.find(t => /transmitido|streamed/i.test(t)) || '';
+  const walk = o => {
+    if (Array.isArray(o)) { for (const v of o) walk(v); return; }
+    if (!o || typeof o !== 'object') return;
+    if (o.lockupViewModel && typeof o.lockupViewModel === 'object') {
+      const lv = o.lockupViewModel;
+      const meta = (lv.metadata && lv.metadata.lockupMetadataViewModel) || {};
+      const titulo = meta.title && meta.title.content;
+      const textos = textosProfundos(lv);
+      adicionar(lv.contentId, titulo, quandoDe(textos), duracaoDe(textos));
+    }
+    for (const chave of ['videoRenderer', 'gridVideoRenderer']) {
+      const v = o[chave];
+      if (v && typeof v === 'object' && v.videoId) {
+        const titulo = v.title && (v.title.simpleText ||
+          (Array.isArray(v.title.runs) ? v.title.runs.map(r => r.text || '').join('') : ''));
+        const textos = textosProfundos(v);
+        adicionar(v.videoId, titulo, quandoDe(textos), duracaoDe(textos));
+      }
+    }
+    for (const v of Object.values(o)) walk(v);
+  };
+  walk(data);
+  return lives;
+}
+async function buscarLivesAutomaticas() {
+  if (livesCache && Date.now() - livesCache.em < LIVES_TTL_MS && livesCache.lives.length) {
+    return livesCache.lives;
+  }
+  try {
+    const res = await fetch(`https://www.youtube.com/${YOUTUBE_HANDLE}/streams`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+        'Accept-Language': 'pt-BR,pt;q=0.9',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error('YouTube streams respondeu ' + res.status);
+    const html = await res.text();
+    const m = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+    if (!m) throw new Error('ytInitialData não encontrado na página de streams');
+    const lives = extrairLivesDoYtInitialData(JSON.parse(m[1]));
+    if (lives.length) livesCache = { em: Date.now(), lives };
+    return livesCache ? livesCache.lives : lives;
+  } catch (e) {
+    console.error('Falha ao buscar lives antigas:', e.message);
+    return livesCache ? livesCache.lives : []; // fallback: última lista boa
+  }
+}
+function liveManualPublica(l) {
+  return {
+    id: l.id,
+    titulo: l.titulo,
+    publicado: null,
+    publicadoTexto: 'Live anterior',
+    duracao: '',
+    link: `https://www.youtube.com/watch?v=${l.id}`,
+    short: false,
+    liveAntiga: true,
+    thumb: `https://i.ytimg.com/vi/${l.id}/hqdefault.jpg`,
+    canalId: YOUTUBE_CHANNEL_ID,
+    canalNome: YOUTUBE_HANDLE,
+    canalHandle: YOUTUBE_HANDLE,
+    origem: 'manual',
+  };
+}
+async function buscarLivesAntigas() {
+  const automaticas = await buscarLivesAutomaticas();
+  const ocultas = new Set(db.livesOcultas);
+  const idsManuais = new Set(db.livesManuais.map(l => l.id));
+  return [
+    ...db.livesManuais.map(liveManualPublica),
+    ...automaticas.filter(l => !ocultas.has(l.id) && !idsManuais.has(l.id)),
+  ];
+}
+function totalLivesCache() {
+  const ocultas = new Set(db.livesOcultas);
+  const idsManuais = new Set(db.livesManuais.map(l => l.id));
+  const automaticas = livesCache
+    ? livesCache.lives.filter(l => !ocultas.has(l.id) && !idsManuais.has(l.id)).length : 0;
+  return db.livesManuais.length + automaticas;
+}
+// Título de um vídeo pelo oEmbed público (para live marcada no painel).
+async function tituloVideoOEmbed(videoId) {
+  try {
+    const res = await fetch('https://www.youtube.com/oembed?format=json&url=' +
+      encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`), {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RadioBastidorNaHora/1.0)' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return '';
+    const dados = await res.json().catch(() => null);
+    return clean(dados && dados.title, 200);
+  } catch { return ''; }
+}
+
+// Resolve link/@handle/ID de um canal do YouTube para { channelId, nome, handle }.
+// Aceita: UC... direto, youtube.com/channel/UC..., youtube.com/@handle,
+// @handle solto e links antigos /c/nome ou /user/nome (busca a página).
+async function resolverCanal(entrada, nomeInformado) {
+  const bruto = clean(entrada, 300);
+  if (!bruto) return { erro: 'Cola o link do canal, o @handle ou o ID (UC...) do canal.' };
+  const nomeLimpo = clean(nomeInformado, 80);
+  const idDireto = (bruto.match(/^(UC[A-Za-z0-9_-]{22})$/) ||
+    bruto.match(/youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})/) || [])[1];
+  let urlPagina = null;
+  let handle = '';
+  if (!idDireto) {
+    const mHandle = bruto.match(/^(?:https?:\/\/)?(?:www\.)?youtube\.com\/(@[A-Za-z0-9._-]+)/) ||
+      bruto.match(/^(@[A-Za-z0-9._-]+)$/);
+    const mAntigo = bruto.match(/^(?:https?:\/\/)?(?:www\.)?youtube\.com\/(c|user)\/([A-Za-z0-9._-]+)/);
+    if (mHandle) { handle = mHandle[1]; urlPagina = `https://www.youtube.com/${handle}`; }
+    else if (mAntigo) urlPagina = `https://www.youtube.com/${mAntigo[1]}/${mAntigo[2]}`;
+    else return { erro: 'Não reconheci esse canal. Cola o link do canal (youtube.com/@handle), o @handle ou o ID que começa com UC.' };
+  }
+  if (urlPagina) {
+    try {
+      const res = await fetch(urlPagina, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RadioBastidorNaHora/1.0)', 'Accept-Language': 'pt-BR,pt;q=0.9' },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) throw new Error('YouTube respondeu ' + res.status);
+      const html = await res.text();
+      const channelId = (html.match(/"channelId":"(UC[A-Za-z0-9_-]{22})"/) ||
+        html.match(/"externalId":"(UC[A-Za-z0-9_-]{22})"/) ||
+        html.match(/youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})/) || [])[1];
+      if (!channelId) throw new Error('channelId não encontrado na página');
+      const nomePagina = xmlDecode((html.match(/<meta property="og:title" content="([^"]*)"/) || [])[1] || '');
+      const handlePagina = (html.match(/youtube\.com\/(@[A-Za-z0-9._-]+)/) || [])[1] || handle;
+      return { canal: { channelId, nome: nomeLimpo || nomePagina || handlePagina || 'Canal parceiro', handle: handlePagina } };
+    } catch (e) {
+      console.error('Falha ao resolver canal:', e.message);
+      return { erro: 'Não consegui encontrar esse canal agora. Confere o link/@handle ou cola o ID do canal (começa com UC).' };
+    }
+  }
+  // ID direto: tenta pegar o nome pelo feed RSS; se falhar, aceita mesmo assim.
+  let nomeFeed = '';
+  try {
+    const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${idDireto}`, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; RadioBastidorNaHora/1.0)' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const xml = await res.text();
+      nomeFeed = xmlDecode((xml.match(/<author>\s*<name>([^<]*)<\/name>/) || [])[1] || '');
+    }
+  } catch {}
+  return { canal: { channelId: idDireto, nome: nomeLimpo || nomeFeed || 'Canal parceiro', handle: '' } };
 }
 
 // ---------- Utilidades HTTP ----------
@@ -287,7 +566,12 @@ function adminAutenticado(req) {
   return !!sessao && sessao.expiresAt > Date.now();
 }
 function noticiaPublica(n, completa) {
-  const base = { id: n.id, titulo: n.titulo, resumo: n.resumo, foto: n.foto, videoId: n.videoId, publicadoEm: n.publicadoEm, atualizadoEm: n.atualizadoEm };
+  const base = {
+    id: n.id, titulo: n.titulo, resumo: n.resumo, foto: n.foto, videoId: n.videoId,
+    publicadoEm: n.publicadoEm, atualizadoEm: n.atualizadoEm,
+    origem: n.origem === 'instagram' ? 'instagram' : 'manual',
+  };
+  if (base.origem === 'instagram' && n.linkOrigem) base.linkOrigem = n.linkOrigem;
   if (completa) base.texto = n.texto;
   return base;
 }
@@ -311,6 +595,71 @@ function validarNoticia(b, existente) {
     if (b.videoUrl && !videoId) return { erro: 'Link de vídeo do YouTube não reconhecido.' };
   }
   return { dados: { titulo, resumo, texto, foto, videoId } };
+}
+
+// ---------- Ingestão automática do Instagram ----------
+// Um robô agendado lê os posts novos do @thaleschaves_ e envia cada um
+// para POST /api/ingest/instagram com o INGEST_TOKEN. Cada post vira uma
+// notícia na aba Notícias, deduplicada pelo postId.
+function ingestTokenConfere(req) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  if (!token || !INGEST_TOKEN) return false;
+  const a = Buffer.from(token);
+  const b = Buffer.from(INGEST_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+// Título a partir da legenda: primeira linha com texto, cortada com
+// elegância em ~90 caracteres (na última palavra inteira, com reticências).
+function tituloDaLegenda(legenda) {
+  const linha = String(legenda || '').split(/\r?\n/).map(s => s.trim()).find(Boolean) || '';
+  if (!linha) return 'Post no Instagram';
+  if (linha.length <= 90) return linha;
+  const corte = linha.slice(0, 90);
+  const ultimoEspaco = corte.lastIndexOf(' ');
+  return (ultimoEspaco > 40 ? corte.slice(0, ultimoEspaco) : corte).replace(/[\s,;:.\-–—]+$/, '') + '…';
+}
+function urlHttpsValida(valor, hosts) {
+  try {
+    const u = new URL(String(valor || ''));
+    return u.protocol === 'https:' && (!hosts || hosts.includes(u.hostname)) ? u.href : null;
+  } catch { return null; }
+}
+function noticiaDoInstagram(b) {
+  const postId = clean(b.postId, 200);
+  if (!postId) return { erro: 'postId é obrigatório.' };
+  const legenda = clean(b.legenda, 20000);
+  let foto = null;
+  if (b.imagemDataUrl) {
+    if (typeof b.imagemDataUrl !== 'string' || !b.imagemDataUrl.startsWith('data:image/')) {
+      return { erro: 'imagemDataUrl inválida.' };
+    }
+    if (b.imagemDataUrl.length > FOTO_MAX_BYTES * 1.4) return { erro: 'Imagem muito grande. Reduz antes de enviar.' };
+    foto = b.imagemDataUrl;
+  } else if (b.imagemUrl) {
+    foto = urlHttpsValida(clean(b.imagemUrl, 2000));
+    if (!foto) return { erro: 'imagemUrl inválida (precisa ser https).' };
+  }
+  let linkOrigem = null;
+  if (b.link) {
+    linkOrigem = urlHttpsValida(clean(b.link, 500), ['instagram.com', 'www.instagram.com']);
+    if (!linkOrigem) return { erro: 'link inválido (precisa ser do instagram.com).' };
+  }
+  const dataPost = b.publicadoEm ? new Date(b.publicadoEm) : null;
+  const publicadoEm = dataPost && !isNaN(dataPost) ? dataPost.toISOString() : now();
+  return {
+    dados: {
+      titulo: tituloDaLegenda(legenda),
+      resumo: legenda,
+      texto: legenda || 'Post publicado no Instagram ' + INSTAGRAM_HANDLE + '.',
+      foto,
+      videoId: null,
+      origem: 'instagram',
+      postId,
+      linkOrigem,
+      publicadoEm,
+    },
+  };
 }
 
 // ---------- Estáticos ----------
@@ -364,15 +713,21 @@ const server = http.createServer(async (req, res) => {
         instagramHandle: INSTAGRAM_HANDLE,
         liveDestaqueId: db.config.liveDestaqueId,
         liveTitulo: db.config.liveTitulo,
+        canais: canaisVideos(),
         painelAtivo: !!ADMIN_PASSWORD,
+        instagramAutomatico: !!INGEST_TOKEN,
       });
     }
     if (p === '/api/stats' && req.method === 'GET') {
-      return send(req, res, 200, { noticias: db.noticias.length, videos: videosCache.videos.length });
+      return send(req, res, 200, { noticias: db.noticias.length, videos: totalVideosCache(), lives: totalLivesCache() });
     }
     if (p === '/api/videos' && req.method === 'GET') {
       const videos = await buscarVideos();
-      return send(req, res, 200, { videos });
+      return send(req, res, 200, { videos, canais: canaisVideos() });
+    }
+    if (p === '/api/lives-antigas' && req.method === 'GET') {
+      const lives = await buscarLivesAntigas();
+      return send(req, res, 200, { lives });
     }
     if (p === '/api/noticias' && req.method === 'GET') {
       const lista = [...db.noticias]
@@ -385,6 +740,24 @@ const server = http.createServer(async (req, res) => {
       const n = db.noticias.find(x => x.id === mNoticia[1]);
       if (!n) return send(req, res, 404, { erro: 'Notícia não encontrada.' });
       return send(req, res, 200, { noticia: noticiaPublica(n, true) });
+    }
+
+    // Ingestão automática dos posts do Instagram (robô agendado).
+    if (p === '/api/ingest/instagram' && req.method === 'POST') {
+      if (!INGEST_TOKEN) return send(req, res, 503, { erro: 'Ingestão do Instagram desativada: defina a variável INGEST_TOKEN no servidor.' });
+      if (!ingestTokenConfere(req)) {
+        if (rateLimited(req)) return send(req, res, 429, { erro: 'Muitas tentativas. Espera um pouco.' });
+        return send(req, res, 401, { erro: 'Token inválido.' });
+      }
+      const b = await readBody(req);
+      const v = noticiaDoInstagram(b);
+      if (v.erro) return send(req, res, 400, { erro: v.erro });
+      const existente = db.noticias.find(n => n.postId && n.postId === v.dados.postId);
+      if (existente) return send(req, res, 200, { duplicado: true, noticia: noticiaPublica(existente, false) });
+      const n = { id: id(), ...v.dados, atualizadoEm: now() };
+      db.noticias.push(n);
+      save();
+      return send(req, res, 201, { duplicado: false, noticia: noticiaPublica(n, true) });
     }
 
     // Painel
@@ -438,6 +811,83 @@ const server = http.createServer(async (req, res) => {
         save();
         return send(req, res, 200, { noticia: noticiaPublica(db.noticias[idx], true) });
       }
+      if (p === '/api/admin/canais' && req.method === 'GET') {
+        return send(req, res, 200, { principal: CANAL_PRINCIPAL, parceiros: db.canaisParceiros });
+      }
+      if (p === '/api/admin/canais' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (db.canaisParceiros.length >= MAX_CANAIS_PARCEIROS) {
+          return send(req, res, 400, { erro: `Limite de ${MAX_CANAIS_PARCEIROS} canais parceiros atingido.` });
+        }
+        const r = await resolverCanal(b.entrada || b.link || b.handle || b.channelId, b.nome);
+        if (r.erro) return send(req, res, 400, { erro: r.erro });
+        if (r.canal.channelId === YOUTUBE_CHANNEL_ID) {
+          return send(req, res, 409, { erro: 'Esse já é o canal principal da rádio.' });
+        }
+        if (db.canaisParceiros.some(c => c.channelId === r.canal.channelId)) {
+          return send(req, res, 409, { erro: 'Esse canal já está nos parceiros.' });
+        }
+        const canal = { ...r.canal, adicionadoEm: now() };
+        db.canaisParceiros.push(canal);
+        save();
+        buscarVideosCanal(canal).catch(() => {}); // já aquece os vídeos dele
+        return send(req, res, 201, { canal, parceiros: db.canaisParceiros });
+      }
+      const mCanal = p.match(/^\/api\/admin\/canais\/(UC[A-Za-z0-9_-]{22})$/);
+      if (mCanal && req.method === 'DELETE') {
+        if (mCanal[1] === YOUTUBE_CHANNEL_ID) {
+          return send(req, res, 403, { erro: 'O canal principal não pode ser removido.' });
+        }
+        const idx = db.canaisParceiros.findIndex(c => c.channelId === mCanal[1]);
+        if (idx < 0) return send(req, res, 404, { erro: 'Canal parceiro não encontrado.' });
+        db.canaisParceiros.splice(idx, 1);
+        videosCachePorCanal.delete(mCanal[1]);
+        save();
+        return send(req, res, 200, { ok: true, parceiros: db.canaisParceiros });
+      }
+      if (p === '/api/admin/lives' && req.method === 'GET') {
+        const lives = await buscarLivesAntigas();
+        return send(req, res, 200, { lives, manuais: db.livesManuais, ocultas: db.livesOcultas });
+      }
+      if (p === '/api/admin/lives' && req.method === 'POST') {
+        const b = await readBody(req);
+        const videoId = youtubeId(b.entrada || b.link || b.videoId);
+        if (!videoId) return send(req, res, 400, { erro: 'Cola o link da live do YouTube (ou o ID do vídeo).' });
+        if (db.livesManuais.some(l => l.id === videoId)) {
+          return send(req, res, 409, { erro: 'Essa live já está marcada manualmente.' });
+        }
+        if (db.livesManuais.length >= 100) {
+          return send(req, res, 400, { erro: 'Limite de 100 lives manuais atingido.' });
+        }
+        const titulo = clean(b.titulo, 200) || await tituloVideoOEmbed(videoId) || 'Live anterior';
+        const live = { id: videoId, titulo, adicionadoEm: now() };
+        db.livesManuais.push(live);
+        db.livesOcultas = db.livesOcultas.filter(x => x !== videoId);
+        save();
+        return send(req, res, 201, { live, manuais: db.livesManuais, ocultas: db.livesOcultas });
+      }
+      const mLiveManual = p.match(/^\/api\/admin\/lives\/([A-Za-z0-9_-]{11})$/);
+      if (mLiveManual && req.method === 'DELETE') {
+        const idx = db.livesManuais.findIndex(l => l.id === mLiveManual[1]);
+        if (idx < 0) return send(req, res, 404, { erro: 'Live manual não encontrada.' });
+        db.livesManuais.splice(idx, 1);
+        save();
+        return send(req, res, 200, { ok: true, manuais: db.livesManuais });
+      }
+      if (p === '/api/admin/lives/ocultar' && req.method === 'POST') {
+        const b = await readBody(req);
+        const videoId = youtubeId(b.entrada || b.link || b.videoId);
+        if (!videoId) return send(req, res, 400, { erro: 'Vídeo não reconhecido.' });
+        if (!db.livesOcultas.includes(videoId)) db.livesOcultas.push(videoId);
+        save();
+        return send(req, res, 200, { ok: true, ocultas: db.livesOcultas });
+      }
+      const mLiveOculta = p.match(/^\/api\/admin\/lives\/ocultas\/([A-Za-z0-9_-]{11})$/);
+      if (mLiveOculta && req.method === 'DELETE') {
+        db.livesOcultas = db.livesOcultas.filter(x => x !== mLiveOculta[1]);
+        save();
+        return send(req, res, 200, { ok: true, ocultas: db.livesOcultas });
+      }
       if (p === '/api/admin/config' && req.method === 'PUT') {
         const b = await readBody(req);
         let liveId = null;
@@ -465,4 +915,5 @@ const server = http.createServer(async (req, res) => {
 initDb().then(() => {
   server.listen(PORT, () => console.log(`${RADIO_NOME} rodando na porta ${PORT}`));
   buscarVideos().catch(() => {}); // aquece o cache de vídeos
+  buscarLivesAutomaticas().catch(() => {}); // aquece o cache de lives antigas
 });
