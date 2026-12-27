@@ -54,7 +54,7 @@ function erroBox(err, tentarDeNovo) {
 function apoieHtml() {
   return `<section class="apoie">
     <h2>Apoie a RBH</h2>
-    <p>A Rádio Bastidor Na Hora é uma rádio web independente de futebol, com
+    <p>A Rádio Bastidor Na Hora é uma rádio web independente de esporte, com
     notícias diárias, vídeos e transmissões ao vivo. Marcas e empresas podem
     apoiar a rádio, vincular a marca à RBH e aparecer na programação.</p>
     <p>Quer colocar sua marca aqui? Chama a gente no direct do Instagram.</p>
@@ -127,7 +127,7 @@ function listaNoticias(noticias, limite) {
   const lista = limite ? noticias.slice(0, limite) : noticias;
   if (!lista.length) {
     return `<div class="vazio"><strong>As notícias do dia entram aqui</strong>
-      Todo dia tem notícia do Inter e do futebol gaúcho nesta aba. Volta daqui a pouco.</div>`;
+      Todo dia tem notícia de esporte nesta aba: futebol brasileiro e mundial e outros esportes. Volta daqui a pouco.</div>`;
   }
   return lista.map(noticiaCard).join('');
 }
@@ -143,9 +143,9 @@ async function telaInicio() {
         ${destaque && destaque.foto ? `<img src="${esc(destaque.foto)}" alt="">` : ''}
         <div class="hero-texto">
           <span class="selo">${destaque ? 'NOTÍCIA DO DIA' : 'WEB RÁDIO ESPORTIVA'}</span>
-          <h1>${destaque ? esc(destaque.titulo) : 'Futebol todo dia, direto da beira do campo'}</h1>
+          <h1>${destaque ? esc(destaque.titulo) : 'Esporte todo dia, direto dos bastidores'}</h1>
           <p>${destaque && destaque.resumo ? esc(destaque.resumo)
-            : 'Notícias diárias do Inter, vídeos, lives e entrevistas com quem fez e fará história. Tudo num lugar só.'}</p>
+            : 'Notícias diárias de esporte, vídeos, lives e entrevistas com quem fez e fará história. Futebol brasileiro e mundial e outros esportes, tudo num lugar só.'}</p>
           <div class="botoes">
             ${destaque ? `<a class="btn" href="#noticia/${esc(destaque.id)}">Ler a notícia</a>` : '<a class="btn" href="#noticias">Ver notícias</a>'}
             <a class="btn btn-claro" href="#aovivo">▶ Assistir ao vivo</a>
@@ -167,7 +167,7 @@ async function telaNoticias() {
   try {
     const noticias = await pegarNoticias();
     app.innerHTML = `<h1>Notícias</h1>
-      <p class="sub">O Inter e o futebol gaúcho, todo dia.</p>
+      <p class="sub">Esporte todo dia: futebol brasileiro e mundial e muito mais.</p>
       ${listaNoticias(noticias)}`;
   } catch (e) { erroBox(e, telaNoticias); }
 }
@@ -420,7 +420,7 @@ async function telaPainel(mensagem) {
       </div>
       <div class="campo">
         <label for="live-titulo">Título da transmissão (opcional)</label>
-        <input id="live-titulo" value="${esc(config.liveTitulo || '')}" placeholder="Ex.: Pré-jogo do Inter ao vivo">
+        <input id="live-titulo" value="${esc(config.liveTitulo || '')}" placeholder="Ex.: Pré-jogo ao vivo">
       </div>
       <button class="btn btn-claro" id="btn-live">Salvar live</button>
     </form>
@@ -646,7 +646,7 @@ async function telaPainelNoticia(idEditar) {
       <div class="campo">
         <label for="titulo">Título</label>
         <input id="titulo" required maxlength="160" value="${noticia ? esc(noticia.titulo) : ''}"
-          placeholder="Ex.: Inter anuncia reforço para 2027">
+          placeholder="Ex.: Clube anuncia reforço para 2027">
       </div>
       <div class="campo">
         <label for="resumo">Resumo (aparece na lista)</label>
@@ -766,7 +766,7 @@ async function iniciar() {
   }
   document.getElementById('radio-nome').textContent = config.radioNome;
   document.getElementById('rodape-nome').textContent = config.radioNome;
-  document.title = config.radioNome + ' — futebol todo dia';
+  document.title = config.radioNome + ' — esporte todo dia';
   window.addEventListener('hashchange', rotear);
   rotear();
   mostrarInstalar();

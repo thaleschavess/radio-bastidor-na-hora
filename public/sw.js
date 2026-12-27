@@ -1,12 +1,12 @@
 // Service worker da Rádio Bastidor Na Hora.
 // Cacheia só a interface (estáticos versionados). Nunca cacheia /api/,
 // para notícia e vídeo estarem sempre atualizados.
-const CACHE = 'rbh-v6';
+const CACHE = 'rbh-v7';
 const ESTATICOS = [
   '/',
   '/index.html',
-  '/style.css?v=6',
-  '/app.js?v=6',
+  '/style.css?v=7',
+  '/app.js?v=7',
   '/manifest.webmanifest',
   '/icon-192.png?v=1',
   '/icon-512.png?v=1',
