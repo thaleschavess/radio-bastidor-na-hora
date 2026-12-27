@@ -753,7 +753,20 @@ const server = http.createServer(async (req, res) => {
       const v = noticiaDoInstagram(b);
       if (v.erro) return send(req, res, 400, { erro: v.erro });
       const existente = db.noticias.find(n => n.postId && n.postId === v.dados.postId);
-      if (existente) return send(req, res, 200, { duplicado: true, noticia: noticiaPublica(existente, false) });
+      if (existente) {
+        // Legenda corrigida no Instagram acompanha na rádio: se título,
+        // resumo ou texto mudaram, atualiza a notícia existente.
+        const mudou = existente.titulo !== v.dados.titulo
+          || existente.resumo !== v.dados.resumo
+          || existente.texto !== v.dados.texto;
+        if (!mudou) return send(req, res, 200, { duplicado: true, noticia: noticiaPublica(existente, false) });
+        existente.titulo = v.dados.titulo;
+        existente.resumo = v.dados.resumo;
+        existente.texto = v.dados.texto;
+        existente.atualizadoEm = now();
+        save();
+        return send(req, res, 200, { atualizado: true, noticia: noticiaPublica(existente, true) });
+      }
       const n = { id: id(), ...v.dados, atualizadoEm: now() };
       db.noticias.push(n);
       save();

@@ -45,7 +45,8 @@ o nome um dia: variável `RADIO_NOME` na hospedagem
   selo discreto "Instagram", foto, legenda completa como texto, título
   tirado da primeira linha da legenda e botão "Ver no Instagram" na
   leitura. O mesmo post nunca entra duas vezes (deduplicação pelo ID do
-  post). Notícia vinda do Instagram pode ser editada ou apagada pelo
+  post); se a legenda for corrigida no Instagram, o reenvio atualiza
+  título e texto da notícia existente. Notícia vinda do Instagram pode ser editada ou apagada pelo
   painel, igual às manuais. Sem `INGEST_TOKEN` definida, a rota fica
   desativada e nada sobe automaticamente.
 - **Ao vivo**: a aba incorpora a live do canal do YouTube. Quando a live
