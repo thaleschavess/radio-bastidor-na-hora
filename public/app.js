@@ -1,8 +1,10 @@
 'use strict';
 const app = document.getElementById('app');
 let config = null;
-let videosCache = null;
+let videosCache = null; // { videos, canais }
+let filtroCanal = 'todos';
 let noticiasCache = null;
+let livesCache = null;
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tokenPainel = () => { try { return localStorage.getItem('radio-token') || ''; } catch { return ''; } };
@@ -62,32 +64,48 @@ function apoieHtml() {
 
 // ---------- Vídeos ----------
 function videoCard(v) {
-  return `<button class="video-card" data-video="${esc(v.id)}">
+  const rota = v.liveAntiga ? 'live' : 'video';
+  const quando = dataFmt(v.publicado) || v.publicadoTexto || '';
+  return `<button class="video-card" data-video="${esc(v.id)}" data-rota="${rota}">
     <span class="thumb"><img src="${esc(v.thumb)}" alt="" loading="lazy">
-      ${v.short ? '<span class="tag-short">SHORT</span>' : ''}
+      ${v.liveAntiga ? '<span class="tag-live">LIVE</span>' : v.short ? '<span class="tag-short">SHORT</span>' : ''}
+      ${v.duracao ? `<span class="tag-duracao">${esc(v.duracao)}</span>` : ''}
+      ${v.canalNome ? `<span class="tag-canal">${esc(v.canalNome)}</span>` : ''}
       <span class="play"><span>▶</span></span></span>
     <span class="v-texto"><span class="v-titulo">${esc(v.titulo)}</span>
-    <span class="v-data">${dataFmt(v.publicado)}</span></span>
+    <span class="v-data">${v.canalNome ? esc(v.canalNome) + ' · ' : ''}${esc(quando)}</span></span>
   </button>`;
 }
 function ligarCardsVideo(raiz) {
   raiz.querySelectorAll('[data-video]').forEach(el => {
-    el.onclick = () => { location.hash = '#video/' + el.dataset.video; };
+    el.onclick = () => { location.hash = '#' + (el.dataset.rota || 'video') + '/' + el.dataset.video; };
   });
 }
 async function pegarVideos() {
   if (videosCache) return videosCache;
-  const { videos } = await api('/api/videos');
-  videosCache = videos;
-  return videos;
+  const { videos, canais } = await api('/api/videos');
+  videosCache = { videos, canais: canais || config.canais || [] };
+  return videosCache;
 }
 function gradeVideos(videos) {
   if (!videos.length) {
     return `<div class="vazio"><strong>Nenhum vídeo por aqui ainda</strong>
-      Os vídeos do canal ${esc(config.youtubeHandle)} aparecem aqui automaticamente.
+      Os vídeos dos canais da rádio e dos parceiros aparecem aqui automaticamente.
       <p><a class="btn btn-claro" href="https://www.youtube.com/${esc(config.youtubeHandle)}" target="_blank" rel="noopener">Abrir o canal no YouTube</a></p></div>`;
   }
   return `<div class="grade">${videos.map(videoCard).join('')}</div>`;
+}
+async function pegarLives() {
+  if (livesCache) return livesCache;
+  const { lives } = await api('/api/lives-antigas');
+  livesCache = lives || [];
+  return livesCache;
+}
+function filtroCanaisHtml(canais) {
+  if (!canais || canais.length < 2) return '';
+  const chip = (valor, rotulo) =>
+    `<button class="chip ${filtroCanal === valor ? 'ativa' : ''}" data-filtro-canal="${esc(valor)}">${esc(rotulo)}</button>`;
+  return `<div class="filtro-canais">${chip('todos', 'Todos')}${canais.map(c => chip(c.channelId, c.nome)).join('')}</div>`;
 }
 
 // ---------- Notícias ----------
@@ -96,12 +114,13 @@ async function pegarNoticias() {
   noticiasCache = noticias;
   return noticias;
 }
+const seloInstagram = n => n.origem === 'instagram' ? '<span class="tag-instagram">Instagram</span>' : '';
 function noticiaCard(n) {
   return `<a class="noticia-card" href="#noticia/${esc(n.id)}">
     ${n.foto ? `<img src="${esc(n.foto)}" alt="">` : '<span class="sem-foto">📰</span>'}
     <span><h3>${esc(n.titulo)}</h3>
     ${n.resumo ? `<p>${esc(n.resumo)}</p>` : ''}
-    <span class="v-data">${dataFmt(n.publicadoEm)}</span></span>
+    <span class="v-data">${seloInstagram(n)}${dataFmt(n.publicadoEm)}</span></span>
   </a>`;
 }
 function listaNoticias(noticias, limite) {
@@ -117,7 +136,7 @@ function listaNoticias(noticias, limite) {
 async function telaInicio() {
   carregando();
   try {
-    const [videos, noticias] = await Promise.all([pegarVideos(), pegarNoticias()]);
+    const [{ videos }, noticias] = await Promise.all([pegarVideos(), pegarNoticias()]);
     const destaque = noticias[0];
     app.innerHTML = `
       <section class="hero">
@@ -160,10 +179,11 @@ async function telaNoticia(id) {
     app.innerHTML = `<article class="leitura">
       <a class="voltar" href="#noticias">← Voltar pras notícias</a>
       <h1>${esc(n.titulo)}</h1>
-      <p class="v-data">${dataFmt(n.publicadoEm)}</p>
+      <p class="v-data">${seloInstagram(n)}${dataFmt(n.publicadoEm)}</p>
       ${n.foto ? `<img class="foto-capa" src="${esc(n.foto)}" alt="">` : ''}
-      ${n.resumo ? `<p class="resumo">${esc(n.resumo)}</p>` : ''}
+      ${n.resumo && n.origem !== 'instagram' ? `<p class="resumo">${esc(n.resumo)}</p>` : ''}
       <div class="texto">${esc(n.texto)}</div>
+      ${n.origem === 'instagram' && n.linkOrigem ? `<p style="margin-top:18px"><a class="btn btn-claro" href="${esc(n.linkOrigem)}" target="_blank" rel="noopener">Ver no Instagram</a></p>` : ''}
       ${n.videoId ? `<h2>Vídeo</h2><div class="player"><div class="quadro">
         <iframe src="https://www.youtube.com/embed/${esc(n.videoId)}" title="Vídeo da notícia"
           allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
@@ -179,27 +199,49 @@ async function telaNoticia(id) {
 }
 
 async function telaVideos() {
-  carregando('Buscando os vídeos do canal…');
+  carregando('Buscando os vídeos dos canais…');
   try {
-    const videos = await pegarVideos();
+    const { videos, canais } = await pegarVideos();
+    if (filtroCanal !== 'todos' && !canais.some(c => c.channelId === filtroCanal)) filtroCanal = 'todos';
+    const nomes = canais.map(c => c.nome).join(' e ');
     app.innerHTML = `<h1>Vídeos</h1>
-      <p class="sub">Direto do canal ${esc(config.youtubeHandle)} no YouTube. Toca num vídeo pra assistir aqui mesmo.</p>
-      ${gradeVideos(videos)}`;
-    ligarCardsVideo(app);
+      <p class="sub">Vídeos ${canais.length > 1 ? 'dos canais ' + esc(nomes) : 'do canal ' + esc(config.youtubeHandle)} no YouTube, do mais novo pro mais antigo. Toca num vídeo pra assistir aqui mesmo.</p>
+      ${filtroCanaisHtml(canais)}
+      <div id="grade-videos"></div>`;
+    const desenhar = () => {
+      const lista = filtroCanal === 'todos' ? videos : videos.filter(v => v.canalId === filtroCanal);
+      document.getElementById('grade-videos').innerHTML = gradeVideos(lista);
+      ligarCardsVideo(app);
+      app.querySelectorAll('[data-filtro-canal]').forEach(chip => {
+        chip.classList.toggle('ativa', chip.dataset.filtroCanal === filtroCanal);
+      });
+    };
+    app.querySelectorAll('[data-filtro-canal]').forEach(chip => {
+      chip.onclick = () => { filtroCanal = chip.dataset.filtroCanal; desenhar(); };
+    });
+    desenhar();
   } catch (e) { erroBox(e, telaVideos); }
 }
 
-async function telaVideo(id) {
+async function telaVideo(id, origem) {
   carregando();
-  let titulo = 'Vídeo';
+  let titulo = origem === 'aovivo' ? 'Live anterior' : 'Vídeo';
   let publicado = null;
+  let publicadoTexto = '';
+  let canalNome = '';
   try {
-    const videos = await pegarVideos();
-    const v = videos.find(x => x.id === id);
-    if (v) { titulo = v.titulo; publicado = v.publicado; }
+    const [{ videos }, lives] = await Promise.all([
+      pegarVideos().catch(() => ({ videos: [] })),
+      pegarLives().catch(() => []),
+    ]);
+    const v = [...lives, ...videos].find(x => x.id === id);
+    if (v) {
+      titulo = v.titulo; publicado = v.publicado;
+      publicadoTexto = v.publicadoTexto || ''; canalNome = v.canalNome || '';
+    }
   } catch {}
   app.innerHTML = `
-    <a class="voltar" href="#videos">← Voltar pros vídeos</a>
+    <a class="voltar" href="${origem === 'aovivo' ? '#aovivo' : '#videos'}">← ${origem === 'aovivo' ? 'Voltar pro Ao vivo' : 'Voltar pros vídeos'}</a>
     <div class="player">
       <div class="quadro">
         <iframe src="https://www.youtube.com/embed/${esc(id)}?autoplay=1&rel=0" title="${esc(titulo)}"
@@ -207,7 +249,7 @@ async function telaVideo(id) {
       </div>
       <div class="player-info">
         <h1>${esc(titulo)}</h1>
-        <p class="v-data">${dataFmt(publicado)}</p>
+        <p class="v-data">${canalNome ? esc(canalNome) + ' · ' : '' }${esc(dataFmt(publicado) || publicadoTexto)}</p>
         <a class="btn btn-claro" href="https://www.youtube.com/watch?v=${esc(id)}" target="_blank" rel="noopener">Assistir no YouTube</a>
       </div>
     </div>`;
@@ -238,7 +280,30 @@ function telaAoVivo() {
     <h2>Programação</h2>
     <div class="vazio"><strong>Sem transmissão agora?</strong>
       As lives acontecem no canal ${esc(config.youtubeHandle)} e entram aqui automaticamente quando começam.
-      Em 2027 estreia o <a href="#fala-meu-atleta"><strong>Fala Meu Atleta</strong></a>, entrevistas semanais ao vivo.</div>`;
+      Em 2027 estreia o <a href="#fala-meu-atleta"><strong>Fala Meu Atleta</strong></a>, entrevistas semanais ao vivo.</div>
+    <h2>Lives anteriores</h2>
+    <p class="sub">As transmissões que já rolaram no canal ${esc(config.youtubeHandle)}, pra rever quando quiser.</p>
+    <div id="lives-anteriores"><div class="carregando"><div class="spinner"></div><p>Buscando as lives anteriores…</p></div></div>`;
+  desenharLivesAnteriores();
+}
+
+async function desenharLivesAnteriores() {
+  const caixa = document.getElementById('lives-anteriores');
+  if (!caixa) return;
+  try {
+    const lives = await pegarLives();
+    if (!document.getElementById('lives-anteriores')) return;
+    caixa.innerHTML = lives.length
+      ? `<div class="grade">${lives.map(videoCard).join('')}</div>`
+      : `<div class="vazio"><strong>Nenhuma live anterior por aqui ainda</strong>
+          Quando uma transmissão terminar no canal ${esc(config.youtubeHandle)}, ela fica guardada nesta seção pra rever depois.</div>`;
+    ligarCardsVideo(caixa);
+  } catch (e) {
+    if (!document.getElementById('lives-anteriores')) return;
+    caixa.innerHTML = `<div class="erro-box"><p>${esc(e.message)}</p>
+      <button class="btn" id="tentar-lives">Tentar de novo</button></div>`;
+    document.getElementById('tentar-lives').onclick = () => { livesCache = null; desenharLivesAnteriores(); };
+  }
 }
 
 function telaFalaMeuAtleta() {
@@ -287,7 +352,7 @@ function fotoReduzida(file) {
 function telaPainelLogin(erro) {
   app.innerHTML = `
     <h1>Painel do dono</h1>
-    <p class="sub">Área restrita pra publicar notícias e destacar live.</p>
+    <p class="sub">Área restrita pra publicar notícias, destacar live e cuidar dos canais parceiros.</p>
     ${!config.painelAtivo ? `<div class="msg msg-erro">Painel desativado no servidor.
       Defina a variável <strong>ADMIN_PASSWORD</strong> nas configurações da hospedagem e reinicia o serviço.</div>` : ''}
     ${erro ? `<div class="msg msg-erro">${esc(erro)}</div>` : ''}
@@ -325,9 +390,12 @@ function telaPainelLogin(erro) {
 async function telaPainel(mensagem) {
   if (!tokenPainel()) return telaPainelLogin();
   carregando('Abrindo o painel…');
-  let noticias;
+  let noticias, canaisPainel, livesPainel;
   try {
-    noticias = await pegarNoticias();
+    [noticias, canaisPainel, livesPainel] = await Promise.all([
+      pegarNoticias(), api('/api/admin/canais'),
+      api('/api/admin/lives').catch(() => ({ lives: [], manuais: [], ocultas: [] })),
+    ]);
   } catch (e) {
     if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
     return erroBox(e, () => telaPainel());
@@ -356,10 +424,71 @@ async function telaPainel(mensagem) {
       </div>
       <button class="btn btn-claro" id="btn-live">Salvar live</button>
     </form>
+    <h2>Canais parceiros</h2>
+    <p class="sub">Os vídeos desses canais entram na aba Vídeos junto com os do canal principal, com o nome do canal em cada vídeo.</p>
+    <div class="painel-item">
+      <span><strong>${esc(canaisPainel.principal.nome)}</strong> <span class="tag-principal">CANAL PRINCIPAL</span><br>
+      <span class="v-data">É o canal da live da aba Ao vivo. Não pode ser removido.</span></span>
+    </div>
+    ${canaisPainel.parceiros.map(c => `
+      <div class="painel-item">
+        <span><strong>${esc(c.nome)}</strong>${c.handle ? ' <span class="v-data">' + esc(c.handle) + '</span>' : ''}<br>
+        <span class="v-data">Canal parceiro</span></span>
+        <span class="botoes">
+          <button class="btn btn-perigo" data-remover-canal="${esc(c.channelId)}">Remover</button>
+        </span>
+      </div>`).join('')}
+    <form id="form-canal">
+      <div class="campo">
+        <label for="canal-entrada">Adicionar canal parceiro</label>
+        <input id="canal-entrada" placeholder="Cola o link do canal, o @handle ou o ID (UC...)"
+          autocapitalize="none" autocorrect="off" spellcheck="false">
+        <p class="dica">Ex.: youtube.com/@canaldoalves, @canaldoalves ou o ID do canal. É assim que um parceiro entra na rádio, sem mexer em código.</p>
+      </div>
+      <div class="campo">
+        <label for="canal-nome">Nome pra mostrar nos vídeos (opcional)</label>
+        <input id="canal-nome" maxlength="80" placeholder="Ex.: Canal do Alves">
+      </div>
+      <button class="btn btn-claro" id="btn-canal">Adicionar canal</button>
+    </form>
+    <h2>Lives anteriores</h2>
+    <p class="sub">As lives antigas do canal ${esc(config.youtubeHandle)} entram sozinhas na aba Ao vivo.
+    Aqui dá pra marcar uma live pelo link, tirar uma marcada e esconder uma automática.</p>
+    <form id="form-live-antiga">
+      <div class="campo">
+        <label for="live-antiga-entrada">Marcar live antiga pelo link</label>
+        <input id="live-antiga-entrada" placeholder="Cola o link da live do YouTube"
+          autocapitalize="none" autocorrect="off" spellcheck="false">
+        <p class="dica">Use se alguma transmissão antiga não aparecer sozinha na aba Ao vivo.</p>
+      </div>
+      <button class="btn btn-claro" id="btn-live-antiga">Marcar live</button>
+    </form>
+    ${livesPainel.manuais.map(l => `
+      <div class="painel-item">
+        <span><strong>${esc(l.titulo)}</strong><br>
+        <span class="v-data">Live marcada manualmente</span></span>
+        <span class="botoes">
+          <button class="btn btn-perigo" data-remover-live="${esc(l.id)}">Tirar</button>
+        </span>
+      </div>`).join('')}
+    ${livesPainel.lives.filter(l => l.origem === 'automatica').map(l => `
+      <div class="painel-item">
+        <span><strong>${esc(l.titulo)}</strong><br>
+        <span class="v-data">${esc(l.publicadoTexto || 'Live anterior')}${l.duracao ? ' · ' + esc(l.duracao) : ''}</span></span>
+        <span class="botoes">
+          <button class="btn btn-claro" data-ocultar-live="${esc(l.id)}">Esconder</button>
+        </span>
+      </div>`).join('')}
+    ${livesPainel.ocultas.length ? `<p class="sub">Lives escondidas: ${livesPainel.ocultas.length}.
+      <button class="btn btn-claro" id="btn-mostrar-lives">Mostrar todas de novo</button></p>` : ''}
+    <h2>Instagram automático</h2>
+    <p class="sub">${config.instagramAutomatico
+      ? 'Ativado: os posts novos do Instagram sobem sozinhos pra aba Notícias, com selo Instagram. Dá pra editar ou apagar aqui, igual notícia manual.'
+      : 'Desativado no servidor. Defina a variável INGEST_TOKEN na hospedagem pra os posts do Instagram subirem sozinhos pra aba Notícias.'}</p>
     <h2>Notícias publicadas (${noticias.length})</h2>
     ${noticias.length ? noticias.map(n => `
       <div class="painel-item">
-        <span><strong>${esc(n.titulo)}</strong><br><span class="v-data">${dataFmt(n.publicadoEm)}</span></span>
+        <span><strong>${esc(n.titulo)}</strong><br><span class="v-data">${seloInstagram(n)}${dataFmt(n.publicadoEm)}</span></span>
         <span class="botoes">
           <a class="btn btn-claro" href="#painel/editar/${esc(n.id)}">Editar</a>
           <button class="btn btn-perigo" data-apagar="${esc(n.id)}">Apagar</button>
@@ -389,6 +518,97 @@ async function telaPainel(mensagem) {
     } catch (e) {
       if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
       btn.disabled = false; btn.textContent = 'Salvar live';
+      alert(e.message);
+    }
+  };
+  document.getElementById('form-canal').onsubmit = async ev => {
+    ev.preventDefault();
+    const btn = document.getElementById('btn-canal');
+    btn.disabled = true; btn.textContent = 'Procurando o canal…';
+    try {
+      const { canal } = await post('/api/admin/canais', {
+        entrada: document.getElementById('canal-entrada').value.trim(),
+        nome: document.getElementById('canal-nome').value.trim(),
+      });
+      videosCache = null;
+      telaPainel('Canal ' + canal.nome + ' adicionado. Os vídeos dele já entram na aba Vídeos.');
+    } catch (e) {
+      if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
+      btn.disabled = false; btn.textContent = 'Adicionar canal';
+      alert(e.message);
+    }
+  };
+  app.querySelectorAll('[data-remover-canal]').forEach(btn => {
+    btn.onclick = async () => {
+      if (!confirm('Remover esse canal parceiro? Os vídeos dele saem da aba Vídeos.')) return;
+      btn.disabled = true;
+      try {
+        await api('/api/admin/canais/' + encodeURIComponent(btn.dataset.removerCanal), { method: 'DELETE' });
+        videosCache = null;
+        telaPainel('Canal parceiro removido.');
+      } catch (e) {
+        if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
+        btn.disabled = false;
+        alert(e.message);
+      }
+    };
+  });
+  document.getElementById('form-live-antiga').onsubmit = async ev => {
+    ev.preventDefault();
+    const btn = document.getElementById('btn-live-antiga');
+    btn.disabled = true; btn.textContent = 'Marcando…';
+    try {
+      const { live } = await post('/api/admin/lives', {
+        entrada: document.getElementById('live-antiga-entrada').value.trim(),
+      });
+      livesCache = null;
+      telaPainel('Live "' + live.titulo + '" marcada. Já aparece na aba Ao vivo.');
+    } catch (e) {
+      if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
+      btn.disabled = false; btn.textContent = 'Marcar live';
+      alert(e.message);
+    }
+  };
+  app.querySelectorAll('[data-remover-live]').forEach(btn => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await api('/api/admin/lives/' + encodeURIComponent(btn.dataset.removerLive), { method: 'DELETE' });
+        livesCache = null;
+        telaPainel('Live manual tirada da aba Ao vivo.');
+      } catch (e) {
+        if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
+        btn.disabled = false;
+        alert(e.message);
+      }
+    };
+  });
+  app.querySelectorAll('[data-ocultar-live]').forEach(btn => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await post('/api/admin/lives/ocultar', { videoId: btn.dataset.ocultarLive });
+        livesCache = null;
+        telaPainel('Live escondida da aba Ao vivo.');
+      } catch (e) {
+        if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
+        btn.disabled = false;
+        alert(e.message);
+      }
+    };
+  });
+  const btnMostrarLives = document.getElementById('btn-mostrar-lives');
+  if (btnMostrarLives) btnMostrarLives.onclick = async () => {
+    btnMostrarLives.disabled = true;
+    try {
+      for (const videoId of livesPainel.ocultas) {
+        await api('/api/admin/lives/ocultas/' + encodeURIComponent(videoId), { method: 'DELETE' });
+      }
+      livesCache = null;
+      telaPainel('Lives escondidas voltaram pra aba Ao vivo.');
+    } catch (e) {
+      if (e.status === 401) { guardarToken(''); return telaPainelLogin('Sessão expirada. Entra de novo.'); }
+      btnMostrarLives.disabled = false;
       alert(e.message);
     }
   };
@@ -495,6 +715,7 @@ function rotear() {
   else if (rota === 'videos') { marcarAba('videos'); telaVideos(); }
   else if (rota === 'video' && param) { marcarAba('videos'); telaVideo(param); }
   else if (rota === 'aovivo') { marcarAba('aovivo'); telaAoVivo(); }
+  else if (rota === 'live' && param) { marcarAba('aovivo'); telaVideo(param, 'aovivo'); }
   else if (rota === 'fala-meu-atleta') { marcarAba('fala-meu-atleta'); telaFalaMeuAtleta(); }
   else if (rota === 'painel' && param === 'nova') { marcarAba(''); telaPainelNoticia(null); }
   else if (rota === 'painel' && param === 'editar') { marcarAba(''); telaPainelNoticia(hash.split('/')[2]); }

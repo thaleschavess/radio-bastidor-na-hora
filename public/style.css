@@ -161,4 +161,27 @@ input:focus,textarea:focus{outline:2px solid var(--vermelho);outline-offset:1px}
 .apoie-rodape{max-width:640px;margin:22px auto;text-align:center}
 .apoie-rodape strong{color:var(--texto);font-size:17px}
 .apoie-rodape p{margin-left:auto;margin-right:auto}
-.apoie-rodape 
+.apoie-rodape .btn-claro{margin-top:4px}
+
+/* Canais parceiros: selo no vídeo, filtro e painel */
+.video-card .tag-canal{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px);
+  background:var(--vermelho);color:#fff;font-size:11px;font-weight:800;letter-spacing:.02em;
+  padding:3px 9px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.filtro-canais{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.filtro-canais .chip{border:1px solid var(--linha);background:var(--surface);color:var(--muted);
+  font:inherit;font-weight:700;font-size:14px;padding:8px 16px;border-radius:999px;cursor:pointer}
+.filtro-canais .chip.ativa{background:var(--texto);color:#101114;border-color:var(--texto)}
+.tag-principal{display:inline-block;background:var(--surface2);border:1px solid var(--linha);
+  color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.08em;
+  padding:2px 8px;border-radius:999px;vertical-align:2px}
+
+/* Selo discreto das notícias que vieram do Instagram */
+.tag-instagram{display:inline-block;background:linear-gradient(45deg,#833ab4,#fd1d1d,#fcb045);
+  color:#fff;font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
+  padding:2px 8px;border-radius:999px;margin-right:8px;vertical-align:1px}
+
+/* Lives anteriores: selo LIVE e duração na thumb */
+.video-card .tag-live{position:absolute;top:8px;left:8px;background:var(--vermelho);color:#fff;
+  font-size:11px;font-weight:800;letter-spacing:.08em;padding:3px 8px;border-radius:999px}
+.video-card .tag-duracao{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.78);color:#fff;
+  font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px}
