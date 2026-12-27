@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rádio Bastidor Na Hora — futebol todo dia</title>
+<meta name="description" content="Web rádio esportiva: notícias do Inter todo dia, vídeos, lives e o programa Fala Meu Atleta.">
+<meta name="theme-color" content="#101114">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png?v=1" type="image/png">
+<link rel="apple-touch-icon" href="/icon-192.png?v=1">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<header class="topo">
+  <a class="marca" href="#inicio">
+    <span class="marca-icone" aria-hidden="true">RBH</span>
+    <span class="marca-texto">
+      <strong id="radio-nome">Rádio Bastidor Na Hora</strong>
+      <small>futebol todo dia</small>
+    </span>
+  </a>
+  <a class="ao-vivo-pill" href="#aovivo"><span class="ponto"></span>AO VIVO</a>
+</header>
+<nav class="abas" id="abas">
+  <a href="#inicio" data-aba="inicio">Início</a>
+  <a href="#noticias" data-aba="noticias">Notícias</a>
+  <a href="#videos" data-aba="videos">Vídeos</a>
+  <a href="#aovivo" data-aba="aovivo">Ao vivo</a>
+  <a href="#fala-meu-atleta" data-aba="fala-meu-atleta">Fala Meu Atleta</a>
+</nav>
+<main id="app">
+  <div class="carregando">
+    <div class="spinner" aria-hidden="true"></div>
+    <p>Sintonizando a rádio…</p>
+  </div>
+</main>
+<footer class="rodape">
+  <p><strong id="rodape-nome">Rádio Bastidor Na Hora</strong> · a RBH</p>
+  <p>
+    <a href="https://www.instagram.com/thaleschaves_" target="_blank" rel="noopener">Instagram</a>
+    ·
+    <a href="https://www.youtube.com/@thaleschavess" target="_blank" rel="noopener">YouTube</a>
+  </p>
+  <div class="apoie apoie-rodape">
+    <strong>Apoie a RBH</strong>
+    <p>Sua marca pode apoiar a rádio e aparecer na programação. Chama a gente no direct.</p>
+    <p><a class="btn btn-claro" href="https://instagram.com/thaleschaves_" target="_blank" rel="noopener">Falar no direct</a></p>
+  </div>
+  <p class="rodape-discreto"><a href="#painel">Painel do dono</a></p>
+</footer>
+<div id="instalar" class="instalar" hidden></div>
+<script src="/app.js?v=3"></script>
+</body>
+</html>
